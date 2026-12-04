@@ -12,11 +12,11 @@
 // 5. Hanya React + TypeScript, tanpa HTML/JS terpisah.
 // ============================================================
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import { useCart, formatRupiah } from '../../context/CartContext';
-import { PelangganAPI } from '../../api/pelanggan';
+import { PelangganAPI, PromoData } from '../../api/pelanggan';
 import './CartPage.css';
 
 export default function CartPage() {
@@ -27,10 +27,43 @@ export default function CartPage() {
   const [tableNumber, setTableNumber] = useState('Meja 1');
   const [orderType, setOrderType] = useState<'qr_meja' | 'langsung'>('qr_meja');
   const [promoCode, setPromoCode] = useState('');
-  const [appliedPromo, setAppliedPromo] = useState<string | null>(null);
-  const [discountAmount, setDiscountAmount] = useState(0);
+  const [promos, setPromos] = useState<PromoData[]>([]);
+  const [appliedPromo, setAppliedPromo] = useState<PromoData | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let isMounted = true;
+    PelangganAPI.getPromos()
+      .then((data) => {
+        if (isMounted && Array.isArray(data)) {
+          setPromos(data.filter((p) => p.is_active));
+        }
+      })
+      .catch((err) => {
+        console.warn('Gagal memuat daftar promo:', err);
+      });
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  const discountAmount = useMemo(() => {
+    if (!appliedPromo || subtotal < appliedPromo.min_order) return 0;
+    if (appliedPromo.discount_type === 'percentage') {
+      return Math.round((subtotal * appliedPromo.discount_value) / 100);
+    }
+    return Math.min(appliedPromo.discount_value, subtotal);
+  }, [appliedPromo, subtotal]);
+
+  useEffect(() => {
+    if (appliedPromo && subtotal < appliedPromo.min_order) {
+      setAppliedPromo(null);
+      setError(
+        `Kupon ${appliedPromo.code} membutuhkan minimal order ${formatRupiah(appliedPromo.min_order)}`
+      );
+    }
+  }, [appliedPromo, subtotal]);
 
   // Perhitungan Biaya
   const taxAmount = Math.round(subtotal * 0.1); // Pajak 10%
@@ -41,26 +74,21 @@ export default function CartPage() {
     const code = (codeToApply || promoCode).trim().toUpperCase();
     if (!code) return;
 
-    if (code === 'ETASPESIAL10') {
-      if (subtotal < 40000) {
-        setError('Kupon ETASPESIAL10 membutuhkan minimal order Rp 40.000');
-        return;
-      }
-      const disc = Math.round(subtotal * 0.1);
-      setDiscountAmount(disc);
-      setAppliedPromo(code);
-      setError(null);
-    } else if (code === 'HEMAT5RB') {
-      if (subtotal < 25000) {
-        setError('Kupon HEMAT5RB membutuhkan minimal order Rp 25.000');
-        return;
-      }
-      setDiscountAmount(5000);
-      setAppliedPromo(code);
-      setError(null);
-    } else {
+    const matchedPromo = promos.find((p) => p.code.trim().toUpperCase() === code && p.is_active);
+    if (!matchedPromo) {
       setError('Kode promo tidak valid atau telah berakhir.');
+      return;
     }
+
+    if (subtotal < matchedPromo.min_order) {
+      setError(
+        `Kupon ${matchedPromo.code} membutuhkan minimal order ${formatRupiah(matchedPromo.min_order)}`
+      );
+      return;
+    }
+
+    setAppliedPromo(matchedPromo);
+    setError(null);
   };
 
   const handleCheckout = async () => {
@@ -78,7 +106,7 @@ export default function CartPage() {
       order_type: orderType,
       table_number: tableNumber,
       payment_method: 'qris' as const,
-      promo_code: appliedPromo || undefined,
+      promo_code: appliedPromo?.code || undefined,
       items: cart.map((i) => ({
         menu_item_id: i.menu_item_id,
         quantity: i.quantity,
@@ -221,30 +249,26 @@ export default function CartPage() {
                   Gunakan
                 </button>
               </div>
-              <div className="promo-tag-hint">
-                Kupon tersedia:
-                <span
-                  className="promo-chip"
-                  onClick={() => {
-                    setPromoCode('ETASPESIAL10');
-                    handleApplyPromo('ETASPESIAL10');
-                  }}
-                >
-                  ETASPESIAL10
-                </span>
-                <span
-                  className="promo-chip"
-                  onClick={() => {
-                    setPromoCode('HEMAT5RB');
-                    handleApplyPromo('HEMAT5RB');
-                  }}
-                >
-                  HEMAT5RB
-                </span>
-              </div>
-              {appliedPromo && (
+              {promos.length > 0 && (
+                <div className="promo-tag-hint">
+                  Kupon tersedia:
+                  {promos.map((promo) => (
+                    <span
+                      key={promo.id}
+                      className="promo-chip"
+                      onClick={() => {
+                        setPromoCode(promo.code);
+                        handleApplyPromo(promo.code);
+                      }}
+                    >
+                      {promo.code}
+                    </span>
+                  ))}
+                </div>
+              )}
+              {appliedPromo && discountAmount > 0 && (
                 <div className="text-xs text-emerald-700 font-semibold mt-2">
-                  ✓ Voucher {appliedPromo} berhasil digunakan (-{formatRupiah(discountAmount)})
+                  ✓ Voucher {appliedPromo.code} berhasil digunakan (-{formatRupiah(discountAmount)})
                 </div>
               )}
             </div>
@@ -263,9 +287,9 @@ export default function CartPage() {
                 <span>Biaya Layanan</span>
                 <span>{formatRupiah(serviceFee)}</span>
               </div>
-              {discountAmount > 0 && (
+              {discountAmount > 0 && appliedPromo && (
                 <div className="cost-row text-emerald-700 font-semibold">
-                  <span>Diskon Promo ({appliedPromo})</span>
+                  <span>Diskon Promo ({appliedPromo.code})</span>
                   <span>-{formatRupiah(discountAmount)}</span>
                 </div>
               )}
