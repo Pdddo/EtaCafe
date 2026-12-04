@@ -188,11 +188,11 @@ def init_database():
                 is_active=True,
             ),
             Promo(
-                code="HEMAT15K",
-                description="Potongan langsung Rp 15.000 untuk pesanan minimal Rp 60.000",
+                code="HEMAT5RB",
+                description="Potongan langsung Rp 5.000 untuk pesanan minimal Rp 25.000",
                 discount_type="fixed",
-                discount_value=15000.0,
-                min_order=60000.0,
+                discount_value=5000.0,
+                min_order=25000.0,
                 is_active=True,
             ),
         ]
